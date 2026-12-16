@@ -6,6 +6,7 @@
 <title>松の木ファーム 予実ノート</title>
 <meta name="robots" content="noindex">
 <script src="config.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -45,10 +46,27 @@ nav a[aria-current=page]{background:var(--bg);color:var(--pine);opacity:1;font-w
 #note{margin:14px 0 0;padding:10px 14px;border-radius:10px;background:var(--kakibg);color:var(--ink);font-size:14px;display:none}
 </style>
 <header><div class="wrap">
-<h1>松の木ファーム 予実ノート</h1><p>毎月15日までに、前の月の分を入力します</p>
+<h1>松の木ファーム 予実ノート</h1><p>毎月15日までに、前の月の分を入力します</p><span id="acct"></span>
 <nav id="nav">
 <a href="#nyuryoku">① 毎月の入力</a><a href="#mitoshi">② キャッシュフロー（お金の見通し）</a><a href="#yojitsu">③ 見込みと実績</a><a href="#bs">④ BS</a><a href="#mikomi">見込みを作る</a><a href="#settei">設定</a>
 </nav></div></header>
+<style>
+#gate{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;place-items:center;padding:24px}
+#gate[hidden]{display:none}
+#gate .card{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:28px 24px;max-width:420px;width:100%;text-align:center}
+#gate h2{font-size:24px;margin-bottom:8px;color:var(--pine)}
+#gate p{margin:0 0 16px;color:var(--sub);font-size:15px}
+#gbtn{display:flex;justify-content:center;min-height:44px}
+#gmsg{color:var(--kaki);font-size:14px;margin-top:12px}
+#acct{font-size:13px;opacity:.9;margin-left:auto}
+#acct button{background:none;border:0;color:inherit;text-decoration:underline;cursor:pointer;font:inherit;min-height:32px}
+</style>
+<div id="gate" role="dialog" aria-modal="true" aria-labelledby="gateT"><div class="card">
+<h2 id="gateT">松の木ファーム 予実ノート</h2>
+<p>許可されたGoogleアカウントでサインインすると開けます。</p>
+<div id="gbtn"></div>
+<div id="gmsg" role="alert"></div>
+</div></div>
 <div class="wrap"><div id="note" role="status"></div></div>
 
 <style>
@@ -555,21 +573,48 @@ function makeDb(){
   const emit=()=>L.slice().forEach(l=>l.next(l.id?sDoc(l.col,l.id):sCol(l.col)));
   const dm=(a,b)=>{for(const[k,v]of Object.entries(b)){if(v&&typeof v==='object'&&!Array.isArray(v)&&a[k]&&typeof a[k]==='object')dm(a[k],v);else a[k]=v}return a};
   function load(){if(loading)return loading;loading=(async()=>{try{
-      const r=await fetch(API+(API.includes('?')?'&':'?')+'action=all',{cache:'no-store'});const j=await r.json();if(!j.ok)throw new Error(j.error);
+      const tok=await AUTH.token();const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'all',token:tok}),cache:'no-store'});const j=await r.json();if(!j.ok){if(j.error==='unauthorized')AUTH.denied();throw new Error(j.error)}
       const sig=JSON.stringify(j);if(sig!==last){last=sig;C.app=j.settings?{settings:j.settings}:{};for(const k of['actuals','plans','months'])C[k]=Object.fromEntries((j[k]||[]).map(x=>[x.id,x.data]));emit()}
       note();
     }catch(e){L.forEach(l=>l.err&&l.err({code:'unavailable'}))}finally{loading=null}})();return loading}
   const later=()=>{clearTimeout(rt);rt=setTimeout(load,1500)};
-  async function post(b){const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(b)});const j=await r.json();if(!j.ok)throw{code:j.error||'error'}}
+  async function post(b){b.token=await AUTH.token();const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(b)});const j=await r.json();if(!j.ok){if(j.error==='unauthorized')AUTH.denied();throw{code:j.error||'error'}}}
   function write(col,id,data){const prev=C[col][id];if(data)C[col][id]=data;else delete C[col][id];emit();
     const p=q.then(()=>post({action:data?'set':'delete',col,id,data}));q=p.catch(()=>{});
     return p.then(later,e=>{if(prev)C[col][id]=prev;else delete C[col][id];emit();throw e&&e.code?e:{code:'network'}})}
   const sub=(l)=>{L.push(l);if(last)l.next(l.id?sDoc(l.col,l.id):sCol(l.col));else load();return()=>{const i=L.indexOf(l);if(i>=0)L.splice(i,1)}};
   const ref=(col,id)=>({id,set:d=>write(col,id,structuredClone(d)),update:d=>C[col][id]?write(col,id,dm(structuredClone(C[col][id]),structuredClone(d))):Promise.reject({code:'invalid_argument'}),delete:()=>write(col,id,null),onSnapshot:(next,err)=>sub({col,id,next,err})});
-  setInterval(()=>{if(document.visibilityState==='visible')load()},30000);addEventListener('focus',()=>load());
+  setInterval(()=>{if(document.visibilityState==='visible'&&AUTH.ok())load()},30000);addEventListener('focus',()=>{if(AUTH.ok())load()});
   return{doc:p=>{const[c,i]=p.split('/');return ref(c,i)},collection:col=>({doc:id=>ref(col,id||('x'+Date.now().toString(36))),onSnapshot:(next,err)=>sub({col,next,err})})};
 }
-(async()=>{
+/* ---------- Googleサインイン ---------- */
+const AUTH=(()=>{
+  const CID=String(window.YOJITSU_CLIENT_ID||'').trim();let tok=null,exp=0,email='',waiters=[],started=false,ready=false;
+  const gate=$('#gate'),msg=$('#gmsg');
+  const show=t=>{gate.hidden=false;msg.textContent=t||''};
+  const dec=t=>{const p=t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');return JSON.parse(decodeURIComponent(escape(atob(p))))};
+  function setTok(t){const p=dec(t);if(!p.exp||p.exp*1000<Date.now())throw 0;tok=t;exp=p.exp*1000;email=p.email||'';try{sessionStorage.setItem('yj_tok',t)}catch{}
+    gate.hidden=true;msg.textContent='';const a=$('#acct');a.textContent=email+' ';const b=document.createElement('button');b.type='button';b.textContent='サインアウト';b.onclick=signOut;a.append(b);
+    waiters.splice(0).forEach(f=>f(tok));if(!started){started=true;START()}}
+  function onCred(r){try{setTok(r.credential)}catch{show('サインインできませんでした。もう一度試してください。')}}
+  function signOut(){tok=null;try{sessionStorage.removeItem('yj_tok')}catch{};try{google.accounts.id.disableAutoSelect()}catch{};location.reload()}
+  function denied(){tok=null;try{sessionStorage.removeItem('yj_tok')}catch{};try{google.accounts.id.disableAutoSelect()}catch{};$('#acct').textContent='';
+    show(`${email||'このアカウント'} では開けません。許可されたGoogleアカウントでサインインしてください。`)}
+  function token(){if(tok&&exp-Date.now()>120000)return Promise.resolve(tok);
+    return new Promise((res,rej)=>{waiters.push(res);if(ready){try{google.accounts.id.prompt(n=>{if((n.isNotDisplayed&&n.isNotDisplayed())||(n.isSkippedMoment&&n.isSkippedMoment()))show('サインインの有効期限が切れました。もう一度サインインしてください。')})}catch{show('もう一度サインインしてください。')}}})}
+  function init(){
+    if(!CID){show('サインインの設定（config.js のクライアントID）がまだありません。');return}
+    let n=0;const wait=()=>{if(window.google?.accounts?.id)go();else if(++n<100)setTimeout(wait,100);else show('Googleのサインイン画面を読み込めませんでした。通信状況を確認して、開き直してください。')};
+    const go=()=>{ready=true;google.accounts.id.initialize({client_id:CID,callback:onCred,auto_select:true,cancel_on_tap_outside:false,use_fedcm_for_prompt:true});
+      google.accounts.id.renderButton($('#gbtn'),{theme:'outline',size:'large',text:'signin_with',shape:'pill',locale:'ja'});
+      let saved=null;try{saved=sessionStorage.getItem('yj_tok')}catch{}
+      if(saved){try{setTok(saved);return}catch{}}
+      show('');google.accounts.id.prompt()};
+    wait();
+  }
+  return{init,token,denied,ok:()=>!!tok};
+})();
+function START(){(async()=>{
   const timer=setTimeout(()=>{const n=$('#note');n.textContent='データの読み込みに時間がかかっています。表示が古い可能性があります。';n.style.display='block'},10000);
   db=makeDb();
   if(!db){clearTimeout(timer);note();return}
@@ -580,7 +625,8 @@ function makeDb(){
   db.collection('plans').onSnapshot(s=>{done(s);P=s.docs.map(d=>({id:d.id,...d.data()}));schedule()},err);
   let moFirst=true;
   db.collection('months').onSnapshot(s=>{done(s);MO=Object.fromEntries(s.docs.map(d=>[d.id,d.data()]));if(moFirst&&!s.metadata.fromCache){moFirst=false;if(!navd)cur=null}schedule()},err);
-})();
+})();}
+AUTH.init();
 }
 </script>
 </body>
